@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Space Runner — Dino Style (Slow & Auto-Restart)</title>
+  <style>
+    :root{ --bg1:#070b14; --bg2:#0e1630; --panel:#0b1220cc; --text:#e6f0ff; --muted:#9db2d1; --accent:#22d3ee; }
+    *{box-sizing:border-box}
+    html,body{height:100%}
+    body{margin:0;background:radial-gradient(1200px 900px at 70% 10%, var(--bg2) 0%, var(--bg1) 65%, #04080f 100%);color:var(--text);font:600 14px/1.4 Inter, system-ui, Segoe UI, Roboto, Arial}
+    .shell{display:grid; grid-template-rows:auto 1fr auto; min-height:100dvh}
+
+    header{position:sticky; top:0; z-index:5; backdrop-filter:blur(10px); background:linear-gradient(180deg, #0e1630ee, #0b1220cc); border-bottom:1px solid #1f2b4a}
+    .bar{max-width:1100px; margin:0 auto; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 12px}
+    h1{font-size:16px; margin:0}
+    .controls{display:flex; gap:8px; flex-wrap:wrap; align-items:center}
+    .btn{border:1px solid #1f2b4a; background:#0b1220; color:#e5f4ff; padding:8px 10px; border-radius:10px; cursor:pointer; font-weight:800}
+    .btn.primary{ background:linear-gradient(135deg,#0ea5e9,#22d3ee); border-color:#164e63 }
+    .btn:hover{ background:#0e1628 }
+    .chip{display:inline-flex; align-items:center; gap:6px; padding:6px 10px; border-radius:999px; background:#0b1220; border:1px solid #1f2b4a; color:#cfe}
+
+    main{display:grid; place-items:center; padding:12px}
+    .stage{position:relative; width:min(1100px, 96vw); aspect-ratio:16/9; border:1px solid #1f2b4a; border-radius:16px; overflow:hidden; background:#061024}
+    canvas{position:absolute; inset:0; width:100%; height:100%; display:block}
+
+    .overlay{position:absolute; inset:0; display:grid; place-items:center; pointer-events:none}
+    .panel{background:var(--panel); border:1px solid #1f2b4a; border-radius:16px; padding:14px; text-align:center; max-width:70%; box-shadow:0 20px 60px #0008}
+    .panel h2{margin:0 0 8px 0; font-size:18px}
+    .panel p{margin:6px 0; color:var(--muted)}
+
+    .hud{position:absolute; left:12px; top:10px; display:flex; gap:8px; flex-wrap:wrap; z-index:2}
+    .hud .chip{backdrop-filter: blur(6px)}
+
+    .mobile{position:absolute; right:12px; bottom:12px; display:flex; gap:10px; z-index:3}
+    .mkey{width:68px; height:68px; border-radius:14px; border:1px solid #1f2b4a; background:#0b1220cc; color:#e6f0ff; display:grid; place-items:center; font-weight:900; user-select:none}
+
+    footer{max-width:1100px; margin:8px auto 20px; padding:0 12px; color:#9db2d1; font-size:12px; text-align:center}
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <div class="bar">
+        <h1>🚀 Space Runner — Dino Style</h1>
+        <div class="controls">
+          <button id="btnRestart" class="btn primary">🔄 Mulai Ulang</button>
+          <button id="btnPause" class="btn">⏸️ Jeda (P)</button>
+          <label class="chip"><input id="chkMute" type="checkbox" style="accent-color:#22d3ee"> 🔇 Mute</label>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <div class="stage" id="stage">
+        <canvas id="c"></canvas>
+        <div class="hud">
+          <span class="chip">Skor: <b id="score">0</b></span>
+          <span class="chip">Rekor: <b id="best">0</b></span>
+          <span class="chip">Kecepatan: <b id="spd">1.0x</b></span>
+        </div>
+        <div class="overlay" id="ovr">
+          <div class="panel" id="panelStart">
+            <h2>Tap / Space untuk Melompat</h2>
+            <p>Hindari asteroid. Tahan <b>↓</b> untuk menunduk. 
+            <br/>Kontrol: <b>Space/↑</b> melompat • <b>↓</b> menunduk • <b>P</b> jeda.</p>
+            <p>Mode: luar angkasa dengan bintang parallax, meteor, UFO sekali‑sekali 👽</p>
+          </div>
+        </div>
+        <div class="mobile">
+          <div id="btnJump" class="mkey">⤴︎</div>
+          <div id="btnPause2" class="mkey">⏸︎</div>
+        </div>
+      </div>
+    </main>
+
+    <footer>Kecepatan sudah diperlambat + auto‑restart saat mati (berhenti sejenak lalu reset ke layar start). Rekor tersimpan.</footer>
+  </div>
+
+  <script>
+    // ===== Helpers =====
+    const $ = (q)=> document.querySelector(q);
+    const cv = $('#c');
+    const stage = $('#stage');
+    const ctx = cv.getContext('2d');
+
+    const ui = { score: $('#score'), best: $('#best'), spd: $('#spd'), ovr: $('#ovr'), panelStart: $('#panelStart'), mute: $('#chkMute') };
+
+    function resize(){
+      const r = stage.getBoundingClientRect();
+      const dpr = Math.min(devicePixelRatio||1, 2);
+      cv.style.width = r.width+'px';
+      cv.style.height = r.height+'px';
+      cv.width = Math.floor(r.width*dpr);
+      cv.height = Math.floor(r.height*dpr);
+      ctx.setTransform(dpr,0,0,dpr,0,0);
+    }
+    addEventListener('resize', resize); resize();
+
+    // ===== Game State =====
+    const G = {
+      t: 0,
+      playing: false,
+      paused: false,
+      score: 0,
+      best: parseInt(localStorage.getItem('space_runner_best')||'0',10),
+      speed: 5,      // lebih pelan dari versi sebelumnya
+      baseSpeed: 5,  // patokan awal
+      gravity: 2200,
+      jumpV: 760,
+      groundY: ()=> cv.height/ (devicePixelRatio?devicePixelRatio:1) * 0.78,
+      obstacles: [],
+      stars: [],
+      meteors: [],
+      ufo: null,
+      nextSpawn: 0,
+      key: {up:false, down:false},
+      muted: false,
+    };
+    ui.best.textContent = G.best;
+
+    // ===== Entities =====
+    const Player = {
+      x: 0, y: 0, w: 60, h: 80, vy: 0, onGround: true, duck:false,
+      reset(){ this.x = cv.width/ (devicePixelRatio?devicePixelRatio:1) * 0.18; this.y = G.groundY()-this.h; this.vy=0; this.onGround=true; this.duck=false; },
+      rect(){ return {x:this.x+8, y:this.y+6+(this.duck?this.h*0.35:0), w:this.w-16, h:(this.duck?this.h*0.65:this.h-12)}; },
+      jump(){ if(this.onGround){ this.vy = -G.jumpV; this.onGround=false; sfx('jump'); } },
+      update(dt){ this.vy += G.gravity*dt; this.y += this.vy*dt; const gy = G.groundY()-this.h; if(this.y>=gy){ this.y=gy; this.vy=0; this.onGround=true; } },
+      draw(){
+        const x=this.x, y=this.y, w=this.w, h=this.h;
+        ctx.fillStyle = '#cfe7ff'; ctx.strokeStyle='#0a1226'; ctx.lineWidth=2;
+        ctx.save(); ctx.translate(x,y);
+        ctx.fillStyle='#9db2d1'; ctx.fillRect(12, h-16, 16, 16); ctx.fillRect(w-28, h-16, 16, 16);
+        ctx.fillStyle='#7aa2ff'; ctx.fillRect(-12, 18, 18, 46);
+        ctx.fillStyle = '#e6f0ff'; ctx.fillRect(0, 0, w, h-6);
+        ctx.fillStyle = '#2bd4ff'; ctx.strokeStyle='#94eaff'; ctx.beginPath(); ctx.roundRect(10, 16, w-20, 22, 10); ctx.fill(); ctx.stroke();
+        ctx.fillStyle='#22d3ee'; ctx.fillRect(0, 44, w, 8);
+        if(this.duck){ ctx.fillStyle='#0b1220aa'; ctx.fillRect(0, h-28, w, 22); }
+        ctx.restore();
+      }
+    };
+
+    function spawnAsteroid(){
+      const h = 30 + Math.random()*50;
+      const w = h * (0.9 + Math.random()*0.6);
+      const y = G.groundY() - h + (Math.random()<0.2? -Math.random()*60 : 0);
+      const rot = Math.random()*Math.PI*2; const rv = (Math.random()<0.5?-1:1)*(1+Math.random()*2);
+      G.obstacles.push({x: cv.width/(devicePixelRatio?devicePixelRatio:1) + 40, y, w, h, rot, rv, type:'aster'});
+    }
+
+    function drawAsteroid(o, dt){
+      o.rot += o.rv * dt; const x=o.x, y=o.y, w=o.w, h=o.h;
+      ctx.save(); ctx.translate(x+w/2, y+h/2); ctx.rotate(o.rot); ctx.translate(-w/2, -h/2);
+      const g = ctx.createLinearGradient(0,0,w,h); g.addColorStop(0,'#a07c5a'); g.addColorStop(1,'#6b4d38'); ctx.fillStyle=g; ctx.strokeStyle='#2b1f18'; ctx.lineWidth=2;
+      ctx.beginPath(); ctx.moveTo(10,0); ctx.lineTo(w-6,4); ctx.lineTo(w, h-10); ctx.lineTo(8,h); ctx.lineTo(0, 12); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle='#4b3729'; for(let i=0;i<3;i++){ ctx.beginPath(); const cx=8+Math.random()*(w-16), cy=8+Math.random()*(h-16), r=4+Math.random()*6; ctx.arc(cx,cy,r,0,Math.PI*2); ctx.fill(); }
+      ctx.restore();
+    }
+
+    function spawnStars(){
+      G.stars.length=0; const W=cv.width/(devicePixelRatio?devicePixelRatio:1), H=cv.height/(devicePixelRatio?devicePixelRatio:1);
+      for(let i=0;i<120;i++){ G.stars.push({x:Math.random()*W,y:Math.random()*H,z: Math.random(), tw:Math.random()}); }
+    }
+
+    function drawStars(dt){
+      const W=cv.width/(devicePixelRatio?devicePixelRatio:1), H=cv.height/(devicePixelRatio?devicePixelRatio:1);
+      for(const s of G.stars){ s.x -= (0.2 + s.z*1.0) * G.speed * dt; if(s.x< -2){ s.x = W+2; s.y = Math.random()*H; }
+        const a = 0.5 + 0.5*Math.sin((G.t*2 + s.tw)*3.14); const size = 1 + s.z*2;
+        ctx.fillStyle = `rgba(180,220,255,${0.4 + a*0.6})`;
+        ctx.fillRect(s.x, s.y, size, size);
+      }
+    }
+
+    function maybeMeteor(){ if(Math.random()<0.003){ const W=cv.width/(devicePixelRatio?devicePixelRatio:1), H=cv.height/(devicePixelRatio?devicePixelRatio:1); G.meteors.push({x:W+60,y:40+Math.random()*H*0.5,vx: -260- Math.random()*340, vy: 50+Math.random()*100}); } }
+    function drawMeteors(dt){ ctx.strokeStyle='rgba(255,180,80,.9)'; ctx.fillStyle='rgba(255,220,120,.95)'; ctx.lineWidth=2; for(const m of G.meteors){ m.x += m.vx*dt; m.y += m.vy*dt; ctx.beginPath(); ctx.moveTo(m.x, m.y); ctx.lineTo(m.x+14, m.y-8); ctx.stroke(); ctx.beginPath(); ctx.arc(m.x, m.y, 2, 0, Math.PI*2); ctx.fill(); }
+      G.meteors = G.meteors.filter(m=> m.x>-40 && m.y < cv.height/(devicePixelRatio?devicePixelRatio:1)+40);
+    }
+
+    function maybeUFO(){ if(!G.ufo && Math.random()<0.0012){ const W=cv.width/(devicePixelRatio?devicePixelRatio:1); G.ufo={x:W+80,y:80+Math.random()*120,vx:-100}; } }
+    function drawUFO(dt){ if(!G.ufo) return; const u=G.ufo; u.x += u.vx*dt; const x=u.x, y=u.y; ctx.save(); ctx.translate(x,y);
+      ctx.fillStyle='#a9b8ff'; ctx.beginPath(); ctx.ellipse(0,0,28,10,0,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle='#7dd3fc'; ctx.beginPath(); ctx.ellipse(0,-8,18,10,0,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle='rgba(170,230,255,.3)'; ctx.beginPath(); ctx.ellipse(0,4,34,12,0,0,Math.PI*2); ctx.fill();
+      const beamW = 40; const beamH = 60; const g = ctx.createLinearGradient(0,0,0,beamH); g.addColorStop(0,'rgba(120,240,255,.35)'); g.addColorStop(1,'rgba(120,240,255,0)'); ctx.fillStyle=g; ctx.beginPath(); ctx.moveTo(-beamW/2,6); ctx.lineTo(beamW/2,6); ctx.lineTo(0, 6+beamH); ctx.closePath(); ctx.fill();
+      ctx.restore(); if(u.x < -100) G.ufo=null;
+    }
+
+    function drawGround(){ const W=cv.width/(devicePixelRatio?devicePixelRatio:1); const y=G.groundY();
+      ctx.strokeStyle='#22d3ee'; ctx.lineWidth=3; ctx.shadowColor='#22d3ee'; ctx.shadowBlur=8; ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); ctx.shadowBlur=0;
+      ctx.fillStyle='rgba(120,200,255,.15)'; for(let i=0;i<6;i++){ const px = (W - ((G.t*150 + i*200)% (W+60))); ctx.fillRect(px, y+6, 40, 2); }
+    }
+
+    function collide(a,b){ return a.x < b.x+b.w && a.x+a.w > b.x && a.y < b.y+b.h && a.y+a.h > b.y; }
+
+    // ===== SFX =====
+    let actx=null; function sfx(type){ if(G.muted) return; try{ if(!actx) actx=new (window.AudioContext||window.webkitAudioContext)(); const o=actx.createOscillator(); const g=actx.createGain(); o.connect(g); g.connect(actx.destination); const now=actx.currentTime; if(type==='jump'){ o.frequency.setValueAtTime(520,now); o.frequency.exponentialRampToValueAtTime(260, now+0.08); g.gain.setValueAtTime(0.12,now); g.gain.exponentialRampToValueAtTime(0.0001, now+0.14);} if(type==='hit'){ o.frequency.setValueAtTime(120,now); o.frequency.exponentialRampToValueAtTime(60, now+0.12); g.gain.setValueAtTime(0.18,now); g.gain.exponentialRampToValueAtTime(0.0001, now+0.18);} o.start(); o.stop(now+0.2);}catch{}}
+
+    // ===== Input =====
+    function jump(){ if(!G.playing){ startGame(); } Player.jump(); }
+    function duck(d){ Player.duck = d && Player.onGround; }
+
+    addEventListener('keydown', (e)=>{ if(e.repeat) return; const k=e.key.toLowerCase(); if(k===' '||k==='arrowup' || k==='w'){ e.preventDefault(); jump(); } else if(k==='arrowdown' || k==='s'){ duck(true); } else if(k==='p'){ togglePause(); } });
+    addEventListener('keyup', (e)=>{ const k=e.key.toLowerCase(); if(k==='arrowdown'||k==='s'){ duck(false); } });
+
+    $('#btnJump').addEventListener('pointerdown', (e)=>{ e.preventDefault(); jump(); });
+    $('#btnPause2').addEventListener('click', ()=> togglePause());
+    $('#btnPause').addEventListener('click', ()=> togglePause());
+    $('#btnRestart').addEventListener('click', ()=> resetGame());
+    ui.mute.addEventListener('input', ()=>{ G.muted = ui.mute.checked; });
+
+    stage.addEventListener('pointerdown', (e)=>{ if(e.target.classList.contains('mkey')) return; jump(); });
+
+    // ===== Game Control =====
+    function resetGame(){
+      G.t=0; G.score=0; G.speed = G.baseSpeed; G.obstacles.length=0; G.meteors.length=0; G.ufo=null; Player.reset();
+      ui.score.textContent='0'; ui.spd.textContent='1.0x'; ui.ovr.style.display='grid'; G.playing=false; G.paused=false;
+    }
+    function startGame(){ G.playing=true; ui.ovr.style.display='none'; }
+    function gameOver(){
+      sfx('hit');
+      G.playing = false; // stop
+      ui.ovr.style.display = 'grid';
+      const skorAkhir = Math.floor(G.score);
+      let title = 'Game Over';
+      if (skorAkhir > G.best) { G.best = skorAkhir; localStorage.setItem('space_runner_best', String(G.best)); ui.best.textContent = G.best; title = 'Rekor Baru! 🎉'; }
+      ui.panelStart.innerHTML = `<h2>${title}</h2><p>Skor: <b>${skorAkhir}</b> • Rekor: <b>${G.best}</b></p><p>Restart otomatis...</p>`;
+      // Auto reset ke layar start (tidak langsung jalan) setelah 1.2s
+      setTimeout(()=>{ resetGame(); }, 1200);
+    }
+    function togglePause(){ if(!G.playing) return; G.paused = !G.paused; $('#btnPause').textContent = G.paused? '▶️ Lanjut (P)' : '⏸️ Jeda (P)'; }
+
+    // ===== Loop =====
+    let last = performance.now();
+    function loop(now){
+      const dt = Math.min(0.033, (now-last)/1000); last=now; if(!G.paused){ update(dt); render(dt); }
+      requestAnimationFrame(loop);
+    }
+
+    function update(dt){
+      G.t += dt; if(G.playing){ G.score += dt*10; ui.score.textContent = Math.floor(G.score); }
+      if(G.playing){ G.speed += dt * 0.15; const mult = (G.speed/G.baseSpeed).toFixed(1)+'x'; ui.spd.textContent = mult; }
+
+      if(G.playing){
+        G.nextSpawn -= dt; if(G.nextSpawn<=0){ spawnAsteroid(); G.nextSpawn = 1.3/Math.min(2.0, G.speed/G.baseSpeed) + Math.random()*0.8; }
+        maybeMeteor(); maybeUFO();
+      }
+
+      Player.update(dt);
+      if(Player.duck) Player.h = 58; else Player.h = 80;
+      for(const o of G.obstacles){ o.x -= G.speed* (200*dt)/ (devicePixelRatio?devicePixelRatio:1); }
+      G.obstacles = G.obstacles.filter(o=> o.x+o.w > -20);
+
+      if(G.playing){
+        const pr = Player.rect();
+        for(const o of G.obstacles){ const or = {x:o.x, y:o.y, w:o.w, h:o.h}; if(collide(pr,or)){ gameOver(); break; } }
+      }
+    }
+
+    function render(dt){
+      const W=cv.width/(devicePixelRatio?devicePixelRatio:1), H=cv.height/(devicePixelRatio?devicePixelRatio:1);
+      ctx.clearRect(0,0,W,H);
+      const g = ctx.createLinearGradient(0,0,W,H); g.addColorStop(0,'#0b142a'); g.addColorStop(1,'#091024'); ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+      drawStars(dt); drawMeteors(dt); drawUFO(dt);
+      drawGround();
+      for(const o of G.obstacles){ drawAsteroid(o, dt); }
+      Player.draw();
+    }
+
+    // Start
+    spawnStars(); Player.reset(); resetGame();
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
